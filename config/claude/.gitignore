@@ -1,0 +1,14 @@
+history.jsonl
+.last-cleanup
+backups/
+cache/
+chrome/
+downloads/
+file-history/
+ide/
+image-cache/
+plugins/
+projects/
+session-env/
+sessions/
+shell-snapshots/

@@ -1,0 +1,4 @@
+-- Load all autocmd modules
+require("config.autocmds.general")
+require("config.autocmds.graphql")
+require("config.autocmds.csv")

@@ -1,0 +1,72 @@
+- defaults:
+    link:
+      relink: true
+      create: true
+      force: true
+- clean: ["$BASE_DIR"]
+- create:
+    - $BASE_DIR
+    - $DIRS_PLAYGROUND
+- link:
+    # force: false so an existing ~/.claude (history, sessions, plugins) is never deleted.
+    $HOME/.claude:
+      path: config/claude
+      force: false
+    $HOME/.local/bin/cc-restore: config/claude/cc-restore
+    $HOME/Library/LaunchAgents/com.dotfiles.cc-restore.plist: config/claude/com.dotfiles.cc-restore.plist
+    $BASE_DIR/.config/fish: config/fish
+    $BASE_DIR/.config/ghostty: config/ghostty
+    $BASE_DIR/.config/gitui: config/gitui
+    $BASE_DIR/.config/lazydocker: config/lazydocker
+    $BASE_DIR/.config/nvim: config/nvim
+    $BASE_DIR/.config/omf: config/omf
+    $BASE_DIR/.config/starship.toml: config/starship.toml
+    $BASE_DIR/.config/tridactyl: config/tridactyl
+    $BASE_DIR/.config/tmux: config/tmux
+    $BASE_DIR/.config/zellij: config/zellij
+    $BASE_DIR/.gitconfig: config/git/config.ini
+    $BASE_DIR/.gitignore_global: config/git/ignore_global
+    $BASE_DIR/.vale.ini: config/vale.ini
+- shell:
+    - [git submodule update --init --recursive, Installing submodules]
+    - [
+        xcode-select --version | grep -q "version .*" && echo "xcode-select --install",
+        Checking if Xcode Command Line Tools are installed,
+      ]
+    - description: Installing homebrew
+      command: brew -v || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      stdin: true
+      stdout: true
+      quiet: true
+    - description: Reduce key repeat
+      command: |
+        defaults write -g KeyRepeat -int 3;
+        defaults write -g InitialKeyRepeat -int 20;
+      stdin: true
+      stdout: true
+      quiet: true
+    - description: Installing homebrew dependencies
+      command: brew bundle
+      stdout: true
+      quiet: true
+    - description: Add fish to /etc/shells
+      command: /bin/bash -c "grep -Fxq \"/opt/homebrew/bin/fish\" /etc/shells || echo \"/opt/homebrew/bin/fish\" | sudo tee -a /etc/shells"
+      stdin: true
+      stderr: true
+      quiet: true
+    - description: Making fish the default shell
+      command: /bin/bash -c "chsh -s /opt/homebrew/bin/fish"
+      stdin: true
+      stderr: true
+      quiet: true
+    - description: Installing fonts
+      command: ./install_fonts
+      quiet: true
+    - description: Installing fish dependencies
+      command: ./install_fisher
+      quiet: true
+    - description: Sync vale configuration
+      command: cd $BASE_DIR && vale sync
+      quiet: true
+      stdout: true
+      stderr: true

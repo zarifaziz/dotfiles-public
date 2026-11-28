@@ -1,0 +1,16 @@
+font-family = "JetBrains Mono"
+# theme = synthwave
+# theme = Catppuccin Mocha
+theme = light:Claude,dark:synthwave
+# Breathing room so the light theme reads like a document, not a console
+window-padding-x = 12
+window-padding-y = 12
+adjust-cell-height = 20%
+window-decoration = none
+shell-integration = "fish"
+macos-option-as-alt = true
+auto-update-channel = tip
+keybind = ctrl+k=text:\x1b[3~
+# MX Keys: Opt+U / Opt+D send real Page Up / Page Down (e.g. scroll Claude Code)
+keybind = alt+u=text:\x1b[5~
+keybind = alt+d=text:\x1b[6~

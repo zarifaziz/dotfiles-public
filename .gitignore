@@ -1,0 +1,15 @@
+integration/
+vendor/
+secrets.fish
+config/claude/**/
+config/claude/mcp-needs-auth-cache.json
+config/claude/zellij-panes.tsv
+config/claude/*.bak
+config/claude/daemon.lock
+config/claude/daemon.log
+config/claude/daemon.status.json
+.DS_Store
+config/claude/.claude.json
+config/claude/.last-update-result.json
+config/claude/daemon-auth-cooldown
+config/claude/daemon-auth-status.json

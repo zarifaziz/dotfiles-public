@@ -1,0 +1,7 @@
+[submodule "dotbot"]
+	path = dotbot
+	url = https://github.com/anishathalye/dotbot
+	ignore = dirty
+[submodule "external/zellij-claude-theme"]
+	path = external/zellij-claude-theme
+	url = https://github.com/zarifaziz/zellij-claude-theme

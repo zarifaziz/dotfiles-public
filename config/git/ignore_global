@@ -1,0 +1,5 @@
+.env
+.cursorrules
+.cursor~/.local/share/nvim/lazy/
+
+**/.claude/settings.local.json

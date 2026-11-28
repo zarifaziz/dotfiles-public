@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.dotfiles.cc-restore</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>"$HOME/.local/bin/cc-restore" &gt;&gt; "$HOME/Library/Logs/cc-restore.log" 2&gt;&gt; "$HOME/Library/Logs/cc-restore.err.log"</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin</string>
+    </dict>
+    <!-- Login is the only moment every zellij server is reliably dead, which is
+         when the serialized layouts can be edited without being overwritten. -->
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>

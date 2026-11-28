@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Point a resurrected zellij layout back at the Claude conversations it had.
+
+Run after a reboot and BEFORE `zellij attach`. A running zellij server rewrites
+session-layout.kdl on a timer, so an edit made while the server is alive is lost.
+
+Each claude pane carries its session id in its own args, because the `cl` fish
+function launches claude with `--session-id <uuid>` and zellij serializes a
+pane's command line. This reads that id and turns it into `--resume <uuid>`.
+
+Panes labelled by the older scheme carry `cc:<short>` in the pane name instead.
+Those still resolve, through ~/.claude/zellij-panes.tsv, and the marker is
+stripped from the name so Claude can title the pane itself from then on.
+
+  cc-restore              rewrite every resurrectable session
+  cc-restore my-session   rewrite one session
+  cc-restore --dry-run    report what would change
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+SESSION_INFO = os.path.expanduser(
+    "~/Library/Caches/org.Zellij-Contributors.Zellij/contract_version_1/session_info"
+)
+REGISTRY = os.path.expanduser("~/.claude/zellij-panes.tsv")
+
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+PANE_RE = re.compile(r'^\s*pane\b.*command="claude"')
+LEGACY_NAME_RE = re.compile(r'\s+name="[^"]*?\bcc:([0-9a-f]{8})"')
+ARGS_RE = re.compile(r"^(\s*)args\s+(.*)$")
+ARGS_ID_RE = re.compile(rf'"--(?:session-id|resume)"\s+"({UUID})"')
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def load_registry():
+    """key -> newer id. Holds both legacy short ids and forked session ids."""
+    mapping = {}
+    if not os.path.exists(REGISTRY):
+        return mapping
+    with open(REGISTRY) as fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 2 and parts[0] and parts[1]:
+                mapping[parts[0]] = parts[1]
+    return mapping
+
+
+def resolve(key, mapping):
+    """Follow the chain of forks to the conversation that is actually current."""
+    seen = {key}
+    current = mapping.get(key)
+    if current is None:
+        return None
+    while current in mapping and mapping[current] not in seen:
+        seen.add(current)
+        current = mapping[current]
+    return current
+
+
+def live_sessions():
+    """Names whose zellij server is still running, so their layout file is volatile."""
+    try:
+        out = subprocess.run(
+            ["zellij", "list-sessions"], capture_output=True, text=True, check=False
+        ).stdout
+    except FileNotFoundError:
+        return set()
+    live = set()
+    for line in out.splitlines():
+        clean = ANSI_RE.sub("", line).strip()
+        if not clean or "EXITED" in clean:
+            continue
+        live.add(clean.split()[0])
+    return live
+
+
+def rewrite(lines, mapping, report):
+    out = []
+    in_pane = False
+    pending = None   # uuid recovered from a legacy name, for this block's args line
+    depth = 0
+
+    for line in lines:
+        if not in_pane:
+            if not PANE_RE.match(line):
+                out.append(line)
+                continue
+
+            uuid = None
+            legacy = LEGACY_NAME_RE.search(line)
+            if legacy:
+                # Drop the whole forced name; the pane title belongs to Claude,
+                # which sets it from the terminal title on every prompt.
+                line = LEGACY_NAME_RE.sub("", line, count=1)
+                uuid = resolve(legacy.group(1), mapping)
+                if uuid is None:
+                    report.append(f"  no registry entry for cc:{legacy.group(1)}")
+
+            if line.rstrip().endswith("{"):
+                in_pane = True
+                pending = uuid          # may be None; the args line can still supply one
+                depth = 1
+                out.append(line)
+                continue
+
+            # Single-line pane, so there is no args line to amend.
+            if uuid:
+                indent = re.match(r"\s*", line).group(0)
+                out.append(line.rstrip() + " {\n")
+                out.append(f'{indent}    args "--resume" "{uuid}"\n')
+                out.append(f"{indent}}}\n")
+                report.append(f"  -> --resume {uuid}")
+                continue
+            out.append(line)
+            continue
+
+        # inside a claude pane block
+        args_match = ARGS_RE.match(line)
+        if args_match and depth == 1:
+            indent, rest = args_match.group(1), args_match.group(2)
+            found = ARGS_ID_RE.search(rest)
+            if found:
+                target = resolve(found.group(1), mapping) or found.group(1)
+                rest = ARGS_ID_RE.sub(f'"--resume" "{target}"', rest, count=1)
+                out.append(f"{indent}args {rest}\n")
+                report.append(f"  -> --resume {target}")
+            elif pending:
+                out.append(f'{indent}args "--resume" "{pending}" {rest}\n')
+                report.append(f"  -> --resume {pending}")
+            else:
+                report.append("  claude pane with no session id, left alone")
+                out.append(line)
+            in_pane, pending = False, None
+            continue
+
+        depth += line.count("{") - line.count("}")
+        if depth <= 0:
+            if pending:
+                indent = re.match(r"\s*", line).group(0)
+                out.append(f'{indent}    args "--resume" "{pending}"\n')
+                report.append(f"  -> --resume {pending}")
+            in_pane, pending = False, None
+        out.append(line)
+
+    return out
+
+
+def main() -> int:
+    argv = [a for a in sys.argv[1:] if a != "--dry-run"]
+    dry_run = "--dry-run" in sys.argv[1:]
+
+    mapping = load_registry()
+
+    if not os.path.isdir(SESSION_INFO):
+        print(f"no zellij session info at {SESSION_INFO}", file=sys.stderr)
+        return 1
+
+    names = argv or sorted(os.listdir(SESSION_INFO))
+    running = live_sessions()
+    changed = 0
+
+    for name in names:
+        path = os.path.join(SESSION_INFO, name, "session-layout.kdl")
+        if not os.path.exists(path):
+            continue
+        if name in running:
+            print(f"{name}: SKIPPED, its zellij server is still running")
+            continue
+
+        with open(path) as fh:
+            lines = fh.readlines()
+
+        report = []
+        rewritten = rewrite(lines, mapping, report)
+        if not report:
+            print(f"{name}: no claude panes")
+            continue
+
+        print(f"{name}:")
+        for entry in report:
+            print(entry)
+
+        if not dry_run and rewritten != lines:
+            with open(path + ".bak", "w") as fh:
+                fh.writelines(lines)
+            with open(path, "w") as fh:
+                fh.writelines(rewritten)
+            changed += 1
+
+    if dry_run:
+        print("\ndry run, nothing written")
+    else:
+        print(f"\nrewrote {changed} session layout(s); originals kept as .bak")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

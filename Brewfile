@@ -1,0 +1,23 @@
+# shell
+brew "bat"
+brew "zoxide"
+brew "eza"
+brew "fd"
+brew "fish"
+brew "fzf"
+brew "git-delta"
+brew "gitui"
+brew "autojump"
+brew "ripgrep"
+brew "starship"
+brew "tree"
+brew "vale"
+brew "zellij"
+
+# development
+brew "lua-language-server"
+brew "luarocks"
+brew "neovim"
+brew "fnm"
+brew "pyenv"
+cask "ghostty"
