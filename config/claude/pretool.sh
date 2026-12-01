@@ -7,7 +7,7 @@
 # checks that every blocked case routes there; PRETOOL_ROUTE=1 prints the route.
 
 IFS= read -r -d '' input
-risky='stash|verify|push|commit|kill'
+risky='stash|verify|push|commit|kill|rbw'
 broad='(^|[[:space:]"'\''=\\])(/|/\*|~|\$HOME|\$\{HOME\}|/Users|'"$HOME"'|/Volumes|/System|/Library|/private|/private/var|/private/tmp/\.\.|~/Library|\$HOME/Library|'"$HOME"'/Library)/?([[:space:]"'\'';|&)\\]|$)'
 if [[ $input =~ \"tool_name\":[[:space:]]*\"Bash\" ]] && ! [[ $input =~ $risky ]] && ! [[ $input =~ $broad ]]; then
   [ -n "$PRETOOL_ROUTE" ] && { echo pass; exit 0; }

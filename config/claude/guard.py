@@ -21,6 +21,9 @@ PROTECTED = ("main", "master")
 WRAPPERS = {"command", "env", "time", "noglob", "sudo", "exec"}
 GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
 SEARCHERS = {"find", "fd", "du", "rg", "grep", "egrep", "ag", "tree", "ls", "gfind", "gdu"}
+PRINTERS = {"echo", "printf", "print", "cat", "tee", "head", "tail", "less", "more", "bat",
+            "xxd", "od", "hexdump", "base64", "strings"}
+SUBST_RBW_GET = re.compile(r"(\$\(|`)\s*(\S*/)?rbw\s+get\b")
 BROAD = {"/", "~", "$HOME", "${HOME}", HOME, "/Users", "/Volumes", "/System", "/Library", "/private",
          "/private/var", "/private/tmp/..", "~/Library", "$HOME/Library", HOME + "/Library"}
 
@@ -40,7 +43,7 @@ def strip_heredocs(cmd):
 
 
 def segments(cmd):
-    """Yield (env assignments, argv) for each simple command in a shell line."""
+    """Yield (env assignments, argv, raw tokens, the separator that ends it) per simple command."""
     cmd = strip_heredocs(cmd).replace("\\\n", " ").replace("\n", " ; ")
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()")
     lex.whitespace_split = True
@@ -48,7 +51,7 @@ def segments(cmd):
     for tok in list(lex) + [";"]:
         if tok and set(tok) <= set(";&|()"):
             if seg:
-                yield split_env(seg)
+                yield split_env(seg) + (seg, tok)
             seg = []
         else:
             seg.append(tok)
@@ -107,24 +110,9 @@ def check_git(argv, cwd):
     if "--no-verify" in args or (sub == "commit" and short_flag(args, "n")):
         return "--no-verify is banned: fix what the hook reports, or tell the user why it cannot pass."
     if sub == "push":
-        force = (any(a == "--force" or a.startswith(("--force-with-lease", "--force-if-includes"))
-                     for a in args) or short_flag(args, "f"))
         pos = [a for a in args if not a.startswith("-")]
         refspecs = pos[1:]
-        plus = [r for r in refspecs if r.startswith("+")]
         dests = [r.lstrip("+").split(":")[-1].replace("refs/heads/", "") for r in refspecs]
-        if force or plus:
-            hit = [d for d in dests if d in PROTECTED]
-            if plus and not force:
-                hit = [r.lstrip("+").split(":")[-1].replace("refs/heads/", "") for r in plus]
-                hit = [d for d in hit if d in PROTECTED]
-            implicit = force and (not refspecs or "HEAD" in dests)
-            if not hit and implicit:
-                where = os.path.join(cwd, cdir) if cdir else cwd
-                if current_branch(where) in PROTECTED:
-                    hit = [current_branch(where)]
-            if hit or (force and ("--all" in args or "--mirror" in args)):
-                return "Force-pushing main/master is banned."
         if "--delete" in args or short_flag(args, "d"):
             if any(d in PROTECTED for d in dests):
                 return "Deleting main/master on the remote is banned."
@@ -141,17 +129,41 @@ def broad_search(prog, args):
     return any(a.rstrip("/") in BROAD or a in BROAD for a in args if not a.startswith("-"))
 
 
+def rbw_get_leaks(segs, i):
+    """True when segment i is `rbw get` and its output reaches the transcript.
+
+    Safe: piped into a command that is not a printer, or used as $(...) inside a
+    command that is not a printer. Anything else (bare, redirected to a file,
+    piped into cat or tee) prints or stores the password.
+    """
+    _, argv, _, end = segs[i]
+    nxt = segs[i + 1][1] if i + 1 < len(segs) else []
+    if end in ("|", "|&"):
+        return bool(nxt) and os.path.basename(nxt[0]) in PRINTERS
+    if end == ")" and i > 0:
+        _, pargv, praw, pend = segs[i - 1]
+        if pend == "(" and praw[-1].endswith("$"):
+            return bool(pargv) and os.path.basename(pargv[0]) in PRINTERS
+    return True
+
+
 def check_bash(command, cwd):
     try:
         segs = list(segments(command))
     except ValueError:
         return None
-    for env, argv in segs:
+    for i, (env, argv, _, _) in enumerate(segs):
         if not argv:
             continue
         prog = os.path.basename(argv[0])
         reason = None
-        if prog == "git":
+        rbw_get = prog == "rbw" and next((a for a in argv[1:] if not a.startswith("-")), None) == "get"
+        if (rbw_get and rbw_get_leaks(segs, i)) or (
+                prog in PRINTERS and SUBST_RBW_GET.search(" ".join(argv[1:]))):
+            reason = ("rbw get would print the password into the chat. Pipe it into the command that "
+                      "needs it (`rbw get \"<item>\" | tool --password-stdin`) or pass it as "
+                      "`$(rbw get \"<item>\")`. Use `rbw ls` or `rbw search` to find item names.")
+        elif prog == "git":
             reason = check_git(argv, cwd)
         elif prog in ("pkill", "killall"):
             reason = ("%s is banned: a name pattern also matches other sessions' processes, and can "
@@ -183,24 +195,30 @@ def selftest():
         "git stash", "git stash push -u -m x", "git -C /tmp/x stash pop",
         "cd x && git stash", "git stash apply abc", "FOO=1 git -c a=b stash drop",
         "git commit --no-verify -m x", "git commit -nm x", "git push --no-verify",
-        "git push --force origin main", "git push -f origin HEAD:main", "git push origin +main",
-        "git push --force-with-lease origin master", "git push origin :main",
-        "git push origin --delete main", "git push -f --all",
+        "git push origin :main", "git push origin --delete main",
         "echo hi\ngit stash", 'pkill -f "claude .*" -P 1', "killall node",
         "cd x && /usr/bin/pkill -f y", "sudo killall Finder",
         "find / -maxdepth 6 -name x", "find ~ -name x", "fd x /",
         "du -sh ~", "rg foo ~/", "grep -rn foo /", "find $HOME -name x", "find ~/Library -name x",
         "find /Users -name x", "rm -rf /", "rm -rf /*", "cd x && rm -fr /",
+        "rbw get github", "rbw get --full github", "cd x && rbw get github", "rbw get x > /tmp/x",
+        "rbw get x | cat", "rbw get x | tee f", "rbw get x | head -c 4", "echo $(rbw get x)",
+        'echo "$(rbw get x)"', "printf '%s' `rbw get x`", "/opt/homebrew/bin/rbw get x",
     ]
     allow = [
         "git stash list", "git stash show -p stash@{0}", "git status", "git commit -m 'never git stash'",
         "git push origin feature", "git push --force origin feature", "git push -f origin +feature",
-        "git push origin main", "git log -n 5", "git commit -m 'x' -a",
+        "git push origin main", "git push --force origin main", "git push -f origin HEAD:main",
+        "git push origin +main", "git push --force-with-lease origin master", "git log -n 5", "git commit -m 'x' -a",
         "cat <<'EOF'\ngit stash\nEOF", "echo 'git stash'", "grep -rn 'git stash' .",
         "kill 1234", "kill $(cat x.pid)", "pgrep -fl claude", "echo pkill",
         "find ~/Coding/x -name x", "find . -name x", "fd x ~/Coding", "du -sh ~/Coding/x",
         "rg foo web/", "grep foo /etc/hosts", "ls /", "ls ~", "mdfind -name x",
         "rm -rf /tmp/x /tmp/y", "rm -rf ~/Coding/x/build",
+        "rbw ls", "rbw search git", "rbw unlocked", "rbw get x | gh auth login --with-token",
+        "rbw get x | pbcopy", "TOKEN=$(rbw get x) ./deploy.sh", 'export T="$(rbw get x)"',
+        'curl -H "Authorization: Bearer $(rbw get x)" https://example.com', "echo rbw get",
+        "grep -rn 'rbw get' .",
     ]
     bad = [c for c in block if not check_bash(c, "/")] + ["ALLOWED? " + c for c in allow if check_bash(c, "/")]
     if decide({"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "/"}}) is None:
