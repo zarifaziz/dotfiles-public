@@ -139,8 +139,13 @@ def rbw_get_leaks(segs, i):
     piped into cat or tee) prints or stores the password.
     """
     _, argv, _, end = segs[i]
-    if "--help" in argv or "-h" in argv:
+    if {"--help", "-h", "-c", "--clipboard", "-l", "--list-fields"} & set(argv):
         return False
+    for j, a in enumerate(argv):
+        field = argv[j + 1] if a in ("-f", "--field") and j + 1 < len(argv) else (
+            a.split("=", 1)[1] if a.startswith("--field=") else None)
+        if field in ("username", "user", "uri", "uris", "name"):
+            return False
     nxt = segs[i + 1][1] if i + 1 < len(segs) else []
     if end in ("|", "|&"):
         return bool(nxt) and os.path.basename(nxt[0]) in PRINTERS
@@ -207,7 +212,7 @@ def selftest():
         "find /Users -name x", "rm -rf /", "rm -rf /*", "cd x && rm -fr /",
         "rbw get github", "rbw get --full github", "cd x && rbw get github", "rbw get x > /tmp/x",
         "rbw get x | cat", "rbw get x | tee f", "rbw get x | head -c 4", "echo $(rbw get x)",
-        'echo "$(rbw get x)"', "rbw get x 2>&1", "rbw get x 2>&1 | cat", "printf '%s' `rbw get x`", "/opt/homebrew/bin/rbw get x",
+        'echo "$(rbw get x)"', "rbw get x 2>&1", "rbw get x 2>&1 | cat", "rbw get -f password x", "rbw get --field totp x", "printf '%s' `rbw get x`", "/opt/homebrew/bin/rbw get x",
     ]
     allow = [
         "git stash list", "git stash show -p stash@{0}", "git status", "git commit -m 'never git stash'",
@@ -223,7 +228,8 @@ def selftest():
         "rbw get x | pbcopy", "TOKEN=$(rbw get x) ./deploy.sh", 'export T="$(rbw get x)"',
         'curl -H "Authorization: Bearer $(rbw get x)" https://example.com', "echo rbw get",
         "grep -rn 'rbw get' .", "rbw get --help", "rbw get --help 2>&1 | grep field",
-        "rbw get x 2>&1 | gh auth login --with-token", "git push origin main 2>&1 | tail -3",
+        "rbw get x 2>&1 | gh auth login --with-token", "rbw get -c github", "rbw get github --field username",
+        "rbw get -l github", "rbw get --field=uris github", "git push origin main 2>&1 | tail -3",
     ]
     bad = [c for c in block if not check_bash(c, "/")] + ["ALLOWED? " + c for c in allow if check_bash(c, "/")]
     if decide({"tool_name": "Grep", "tool_input": {"pattern": "x", "path": "/"}}) is None:
